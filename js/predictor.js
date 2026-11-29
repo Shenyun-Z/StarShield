@@ -22,29 +22,31 @@
   // 依赖 physics（同页面已加载）。若独立运行则兜底取全局。
   const physics = global.physics;
 
-  // 线段(px,py)->(x,y) 首次进入以(cx,cy)为圆心、r 为半径的圆的"入口点"；
-  // 若整段都不进圆则返回 null，否则返回入口坐标 {x,y}（含起点已在圆内的情况）。
-  // 用整段检测可避免大步长(dt=0.3)下"穿过天体却漏判"的隧穿问题。
-  function segCircleEntry(px, py, x, y, cx, cy, r) {
-    const dx = x - px, dy = y - py;
-    const fx = px - cx, fy = py - cy;
-    const a = dx * dx + dy * dy;
-    if (a < 1e-12) {
-      // 退化线段（退化为点）：在圆内即视为命中，返回该点
-      return (fx * fx + fy * fy <= r * r) ? { x: px, y: py } : null;
-    }
-    const b = 2 * (fx * dx + fy * dy);
-    const c = fx * fx + fy * fy - r * r;
+  // 相对运动版碰撞检测（M15）：本天体沿 p0→p1 移动，目标沿 q0→q1 移动，
+  // 两者在同一采样区间内**都在动**，故区间内任一时刻的相对位移是 u 的线性函数。
+  // 求 |(p0 + u·dp) − (q0 + u·dq)| = rr 在 u∈[0,1] 上的最小解，返回 u（起点已在圈内返回 0），
+  // 无解返回 null。旧实现只用目标"区间起点的静止圆"去检测整段位移：当目标在 0.1s 采样
+  // 间隔内位移大于撞击半径（高速陨石/Boss 很常见），双方会在区间**中间**相遇，而两个采样
+  // 时刻彼此都还没到撞击点 → 预测线判蓝、实际却撞毁（预测线"穿模"）。本函数把目标的区间
+  // 位移一并计入，等价于把"静止圆 vs 线段"升级为"动圆 vs 动点"，复杂度仍是 O(1)。
+  // 注：q1 === q0 时自动退化为原来的"线段 vs 静止圆"语义，旧行为被完整包含。
+  function segSegEntry(p0, p1, q0, q1, rr) {
+    const dx = p0.x - q0.x, dy = p0.y - q0.y;          // 区间起点相对位移
+    const ddx = (p1.x - p0.x) - (q1.x - q0.x);         // 区间内相对位移的变化量
+    const ddy = (p1.y - p0.y) - (q1.y - q0.y);
+    const a = ddx * ddx + ddy * ddy;
+    const r2 = rr * rr;
+    if (a < 1e-12) return (dx * dx + dy * dy <= r2) ? 0 : null;  // 相对静止：区间内不变
+    const b = 2 * (dx * ddx + dy * ddy);
+    const c = dx * dx + dy * dy - r2;
     let disc = b * b - 4 * a * c;
     if (disc < 0) return null;
     disc = Math.sqrt(disc);
-    const t1 = (-b - disc) / (2 * a);
-    const t2 = (-b + disc) / (2 * a);
-    let t = null;
-    if (t1 >= 0 && t1 <= 1) t = t1;
-    else if (t2 >= 0 && t2 <= 1) t = t2;
-    if (t === null) return null;
-    return { x: px + t * dx, y: py + t * dy };
+    const u1 = (-b - disc) / (2 * a);                  // 首次达到 rr 的时刻
+    const u2 = (-b + disc) / (2 * a);
+    if (u1 >= 0 && u1 <= 1) return u1;
+    if (u1 < 0 && u2 >= 0) return 0;                   // 起点已在圈内 → 入口即起点
+    return null;
   }
 
   /* ============ 整系统前向 N 体模拟（精确提示线用） ============ */
@@ -71,14 +73,14 @@
     const steps = Math.max(1, Math.round(duration / dt));
     for (let s = 1; s <= steps; s++) {
       physics.stepSystem(clones, dt);          // 与真实游戏同一积分器（细步长→高保真）
-      if (s % sampleEvery === 0) {
-        for (let i = 0; i < clones.length; i++) {
-          const c = clones[i];
-          if (prevDead[i]) continue;           // 早已死亡的天体不再记录（避免重复冻结点）
-          // 本步"刚死"（被黑洞吞噬/撞星）也记录其归宿点 → 预测线真正扎进黑洞/撞点，
-          // 否则路径终点停在碰撞圈外，evaluateRisk 的线段检测会漏判、吞噬显示为蓝色。
-          paths[i].push({ x: c.x, y: c.y });
-        }
+      const sampled = (s % sampleEvery === 0);
+      for (let i = 0; i < clones.length; i++) {
+        const c = clones[i];
+        if (prevDead[i]) continue;             // 早已死亡的天体不再记录（避免重复冻结点）
+        // 采样点照常记录；另外"本步刚死"的归宿点**无论是否为采样步都必须补记**（M15）：
+        // 否则高速相遇点若落在两个采样步之间（sampleEvery=2，奇步），双双判死时最后一段
+        // 轨迹会整体丢失，evaluateRisk 看不到相遇 → 预测线判蓝、实际却撞毁。
+        if (sampled || c.dead) paths[i].push({ x: c.x, y: c.y });
       }
       for (let i = 0; i < clones.length; i++) prevDead[i] = clones[i].dead;
     }
@@ -143,25 +145,36 @@
     }
 
     // 沿路径逐段找最早碰撞（最先发生者决定颜色与截断点）
-    // 第 i 段（path[i]→path[i+1]）对应其它天体第 i 个采样点 paths[k][i]，时刻一致
+    // 第 i 段（path[i]→path[i+1]）与目标同一区间（paths[k][i]→paths[k][i+1]）配对。
+    // 双方都在动，故用相对运动求解（M15）：若只取目标区间起点的静止圆，高速来袭体在
+    // 采样区间中间相遇就会被漏判成"可通行"。
+    let entryU = 0;
     for (let i = 0; i < ownerPath.length - 1; i++) {
       const p0 = ownerPath[i], p1 = ownerPath[i + 1];
+      let bestU = Infinity, bestK = -1;
       for (let ci = 0; ci < candidates.length; ci++) {
         const k = candidates[ci];
         const o = bodies[k];
         const op = paths[k];
         if (!op || i >= op.length) continue;     // 该天体此刻已提前死亡/无坐标，跳过
+        const q0 = op[i];
+        const q1 = (i + 1 < op.length) ? op[i + 1] : q0;  // 末段无后继点 → 视为区间内静止
         const rr = o.radius + ownerR;            // 真实碰撞阈值（两球表面接触）
-        const pt = segCircleEntry(p0.x, p0.y, p1.x, p1.y, op[i].x, op[i].y, rr);
-        if (!pt) continue;
+        const u = segSegEntry(p0, p1, q0, q1, rr);
+        if (u === null) continue;
+        if (u < bestU) { bestU = u; bestK = k; }  // 同段多个候选 → 取最早相遇者
+      }
+      if (bestK >= 0) {
+        const o = bodies[bestK];
         collideIdx = i;
-        entry = pt;
+        entryU = bestU;
+        // 入口点取本天体在该区间 u 处的位置（插值），而非目标采样点，截断才落在真实接触面
+        entry = { x: p0.x + (p1.x - p0.x) * bestU, y: p0.y + (p1.y - p0.y) * bestU };
         if (o.isStar)         { level = 'red';  hitMother = true; }
         else if (o.immovable) { level = 'green'; captured = true; }
         else                  { level = 'red'; }
-        break;  // 同段取首个命中即可
+        break;
       }
-      if (collideIdx >= 0) break;
     }
 
     let outPath, endX, endY;
@@ -177,7 +190,8 @@
 
     // hitTime：预测撞上母星的游戏时刻（秒，0 表示不撞）。供撞母星预警（P0-3）显示倒计时；
     // 纯附加字段，不影响既有判定与其它返回值的语义/精度。
-    const hitTime = hitMother ? (collideIdx + 1) * sim.sampleDt : 0;
+    // M15：命中发生在区间内部时按 entryU 细分，倒计时不再整体延后一个采样步。
+    const hitTime = hitMother ? (collideIdx + entryU) * sim.sampleDt : 0;
     return { level: level, path: outPath, endX: endX, endY: endY,
              captured: captured, hitMother: hitMother, hitTime: hitTime };
   }

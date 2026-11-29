@@ -11,6 +11,10 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>StarShield 星盾防线</title>
+  <!-- 站点图标（M16）：内联 data URI SVG，零外链、零请求、离线可用，且符合上方 CSP 的 img-src。
+       不加这一条时，浏览器会自行请求 /favicon.ico 并拿到 404，在控制台留下一条无用噪声。 -->
+  <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2305070d'/%3E%3Cpath d='M16 4l9 3.5v8c0 7-4 12-9 14-5-2-9-7-9-14v-8L16 4z' fill='%236fdcff' fill-opacity='.16' stroke='%236fdcff' stroke-width='2'/%3E%3Ccircle cx='16' cy='15' r='3.4' fill='%23c8f4ff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/tokens.css">
   <link rel="stylesheet" href="css/components.css">
   <link rel="stylesheet" href="css/screens.css">
