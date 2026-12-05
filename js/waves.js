@@ -351,8 +351,14 @@
   // 统一结算：一个威胁天体被清除（出界飞离 / 黑洞吞噬 / 星体互撞爆炸）
   // method ∈ {'flee','blackhole','clash','timeout'} 用于差异化统计；分值按威胁类型区分
   function registerClear(body, method) {
-    // 分裂彗星：被清除时先裂成两个子体（撞母星不走这里，故不会分裂）
-    maybeSplitThreat(body);
+    // 分裂彗星：只在**物理接触式**清除下裂开（clash 撞毁 / blackhole 吞噬）。
+    // 出界飞离(flee)与超时收编(timeout)不是撞击，不分裂——两者都会制造"凭空多出来的子体"：
+    //   · flee：母体已飞出战场，子体生在屏幕外、下一帧再飞离，等于同一个威胁被结算 3 次
+    //     （14 + 5 + 5 分），既有刷分嫌疑又带一条屏外爆裂特效。
+    //   · timeout：反软锁收编的语义是"保证威胁离开"，而 sweep 逆序遍历不会回头处理新建子体
+    //     → 子体存活、本波无法结算、计时器归零，反软锁反而被续上（末波则永远打不通）。
+    // 撞母星本就不走这里（见调用点），因此"接触才裂"的规则在此保持完整。
+    if (method === 'clash' || method === 'blackhole') maybeSplitThreat(body);
     const difficulty = Number.isFinite(state.difficulty) ? state.difficulty : 0.3;
     // 分档：Boss 远高于普通威胁（需要多段摧毁），分裂子体最低，干扰体/分裂彗星居中
     const base = body.type === 'boss'
