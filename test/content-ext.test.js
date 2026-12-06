@@ -1,5 +1,7 @@
 // v1.10 内容扩展测试套件（保卫萝卜式 · 纯单机）
-//   A. 关卡零改动：与 test/fixtures/campaign-v1.11.json 基线逐字段比对（42 关全覆盖）
+//   A. 关卡零意外改动：与当前基线 test/fixtures/campaign-v1.20.json 逐字段比对（42 关全覆盖）
+//      历史基线 v1.10 / v1.11 保留为冻结证据：v1.11 用于记录"v1.11 重校准"的数值，
+//      v1.20 起因第四章难度台阶平滑（t 起点 1.45→1.30，第 31-40 关重新生成）而启用新基线。
 //   B. 第四章：40 关 / 4 章 / 参数合法与递增 / 场景白名单
 //   C. 挑战模式：修饰符确定性挂载 + 5 个拦截点（禁道具/来袭加速/星能减半/禁黑洞/禁回收升级/禁减速）
 //   D. 每日挑战：同日确定、跨日不同、独立存档、跨日自动重置
@@ -115,7 +117,9 @@ function winCurrentLevel(st) {
 /* ============ A. 旧 30 关零改动（基线 fixture） ============ */
 console.log('--- A. 旧 30 关零改动（基线比对）---');
 {
-  const baseline = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/campaign-v1.11.json'), 'utf8'));
+  // v1.20：比对目标切换到新基线（第四章平滑后的数值）。v1.10 仍用于"难度/波数不得倒退"的方向性检查。
+  const baseline = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/campaign-v1.20.json'), 'utf8'));
+  const v111 = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/campaign-v1.11.json'), 'utf8'));
   const prevBase = JSON.parse(fs.readFileSync(path.join(root, 'test/fixtures/campaign-v1.10.json'), 'utf8'));
   const levels = game.CAMPAIGN_LEVELS;
   assert('关卡总数为 42（40 常规关 + 2 隐藏关）', levels.length === 42, 'n=' + levels.length);
@@ -140,8 +144,19 @@ console.log('--- A. 旧 30 关零改动（基线比对）---');
   for (let i = 0; i < levels.length; i++) {
     if (!deepEqual(levels[i], baseline.levels[i])) { firstBad = i + 1; break; }
   }
-  assert('42 关与 v1.11 基线逐字段一致（重校准后仍完全确定性）', firstBad < 0,
+  assert('42 关与 v1.20 基线逐字段一致（关卡内容完全确定性）', firstBad < 0,
     firstBad > 0 ? ('首个不一致：第 ' + firstBad + ' 关') : '');
+
+  // 平滑的边界：第 31 关起允许与 v1.11 不同（t 起点 1.45→1.30），第 1-30 关必须一字不差
+  let earlyBad = -1;
+  for (let i = 0; i < 30; i++) {
+    if (!deepEqual(levels[i], v111.levels[i])) { earlyBad = i + 1; break; }
+  }
+  assert('第 1-30 关与 v1.11 历史基线逐字段一致（平滑不波及前三章）', earlyBad < 0,
+    earlyBad > 0 ? ('第 ' + earlyBad + ' 关被误改') : '');
+  // 隐藏关（第 41/42）不参与 t 曲线，同样必须与历史一致
+  assert('隐藏关与 v1.11 历史基线一致',
+    deepEqual(levels[40], v111.levels[40]) && deepEqual(levels[41], v111.levels[41]));
 
   // 重校准方向性：新版本不得让任何常规关变简单（难度与波数均不低于 v1.10）
   let dirBad = -1;

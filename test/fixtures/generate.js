@@ -58,7 +58,19 @@ if (!Array.isArray(levels) || levels.length === 0) {
 }
 
 const outPath = path.join(__dirname, target);
-const payload = { levels: levels };
+// 结构对齐历史基线（v1.11）：note / levelCount / regularCount / hiddenCount / chapters / levels。
+// 差别仅在格式：v1.10、v1.11 用 2 空格缩进（各约 2MB），本脚本写紧凑 JSON（约 0.8MB）。
+// 基线只做机器逐字段比对，缩进不参与语义；仓库里已有两份 2MB 级别的冻结基线，
+// 后续基线改用紧凑格式以免每轮再增 2MB。
+const payload = {
+  note: target.replace(/\.json$/, '') + ' 闯关配置基线（40 常规关 + 2 隐藏关），'
+    + '用途：内容层「零意外改动」的逐字段比对证据。由 test/fixtures/generate.js 生成。',
+  levelCount: levels.length,
+  regularCount: levels.filter(function (l) { return !l.hidden; }).length,
+  hiddenCount: levels.filter(function (l) { return !!l.hidden; }).length,
+  chapters: win.CHAPTERS || [],
+  levels: levels,
+};
 fs.writeFileSync(outPath, JSON.stringify(payload), 'utf8');
 
 const regular = levels.filter(l => !l.hidden).length;

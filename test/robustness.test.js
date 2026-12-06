@@ -189,9 +189,13 @@ function testH3WaveTimeout() {
   // 正常流程：到达阈值 → 强制收编并结算本波
   st.waveElapsed = WAVE_TIMEOUT - 0.01;
   const clearedBefore = st.asteroidsCleared;
+  const scoreBefore = st.scoreIntercept;
   game.stepFrame(DT);
   assert('H3 超时后残留威胁被强制收编', !st.bodies.some((b) => b.type === 'asteroid' || b.type === 'comet'));
-  assert('H3 超时收编计入拦截清除', st.asteroidsCleared === clearedBefore + 1, 'cleared=' + st.asteroidsCleared);
+  // v1.20 需求确认：收编只是反软锁兜底，不计拦截、不给分（否则等于"挂机也得分"）
+  assert('H3 超时收编不计拦截清除', st.asteroidsCleared === clearedBefore, 'cleared=' + st.asteroidsCleared);
+  assert('H3 超时收编不给分', st.scoreIntercept === scoreBefore,
+    'delta=' + (st.scoreIntercept - scoreBefore));
   assert('H3 超时后本波结算（waveActive=false）', st.waveActive === false);
   assert('H3 超时计时器已重置', st.waveElapsed === 0, 'elapsed=' + st.waveElapsed);
 

@@ -11,8 +11,9 @@
 // 断言：
 //   A. 40 关压力单调不降（曲线整体向上，不出现倒挂）
 //   B. 章内相邻两关跳变 ≤ 1.25（平滑爬升）——历史实测最大约 1.18
-//   C. 跨章入口跳变 ≤ 1.55，且「超过 1.35 的跳变」全 40 关里只允许出现在第四章入口
-//      （L30→L31 实测 1.51×，是刻意保留的章节门槛；超过 1.55 说明门槛失控）
+//   C. 跨章入口跳变 ≤ 1.45，且全曲线最大的一次抬升必须落在第四章入口
+//      （v1.19 及以前 L30→L31 实测 1.51×；v1.20 起 t 起点 1.45→1.30，实测降到 1.37×——
+//       章节门槛保留为"最陡的一块台阶"，但不再是"墙"；超过 1.45 说明平滑被回退或门槛失控）
 //   D. 首末关锚点：开局轻松（≤ 4.5）、终局高压（≥ 60）
 const fs = require('fs');
 const path = require('path');
@@ -82,19 +83,24 @@ console.log(rows.map(r => 'L' + r.index + ':' + r.pressure.toFixed(1)).join(' ')
     at: 'L' + rows[i - 1].index + '→L' + rows[i].index,
     ratio: rows[i].pressure / rows[i - 1].pressure,
   }));
-  const tooBig = entries.filter(e => e.ratio > 1.55);
-  assert('C1. 跨章入口跳变均 ≤ 1.55（章节门槛不得失控）', tooBig.length === 0,
+  const tooBig = entries.filter(e => e.ratio > 1.45);
+  assert('C1. 跨章入口跳变均 ≤ 1.45（章节门槛不得失控）', tooBig.length === 0,
     entries.map(e => e.at + '=' + e.ratio.toFixed(2)).join(' | '));
 
-  // 全曲线里「> 1.35 的跳变」只允许一笔，且必须落在第四章入口
-  let spikes = [];
+  // 全曲线最陡的一次抬升必须落在第四章入口——章节感靠"最陡"体现，而不是靠"断层"
+  let peak = { at: '', ratio: 0 };
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i].pressure / rows[i - 1].pressure;
-    if (r > 1.35) spikes.push({ at: 'L' + rows[i - 1].index + '→L' + rows[i].index, ratio: r });
+    if (r > peak.ratio) peak = { at: 'L' + rows[i - 1].index + '→L' + rows[i].index, ratio: r };
   }
-  const onlyCh4 = spikes.length === 1 && spikes[0].at === 'L30→L31';
-  assert('C2. 全曲线仅第四章入口存在一处陡增（> 1.35），其余章节就近平滑', onlyCh4,
-    spikes.map(s => s.at + '=' + s.ratio.toFixed(2)).join(' | ') || '无陡增');
+  assert('C2. 全曲线最大跳变落在第四章入口', peak.at === 'L30→L31',
+    'peak=' + peak.at + '=' + peak.ratio.toFixed(2));
+
+  // v1.20 平滑目标：入口跳变必须留在 [1.15, 1.40]——低于 1.15 章节失去存在感，
+  // 高于 1.40 说明 t 起点被调回（旧值 1.45 时为 1.51）
+  const ch4Entry = entries[2].ratio;
+  assert('C3. 第四章入口跳变已平滑到 1.15~1.40（v1.20 目标）',
+    ch4Entry >= 1.15 && ch4Entry <= 1.40, 'entry=' + ch4Entry.toFixed(3));
 }
 
 /* ---- D. 首末锚点 ---- */

@@ -107,13 +107,41 @@ console.log('--- 1. 超时收编彻底清场 ---');
   st.bodies.push(stuckSplitter(planet, 300, 250));
   st.waveActive = true; st.waveQueue = []; st.waveElapsed = WAVE_TIMEOUT;
   const cleared0 = st.asteroidsCleared;
+  const score0 = st.scoreIntercept;
+  const budget0 = st.budget;
   game.stepFrame(DT);
   assert('超时收编后场上无任何威胁（含分裂子体）', threats(st).length === 0,
     'threats=' + threats(st).map((b) => b.type).join(','));
   assert('超时收编不产生子体', splitChildren(st).length === 0, 'n=' + splitChildren(st).length);
-  assert('超时收编仍计 1 次拦截清除', st.asteroidsCleared === cleared0 + 1,
+  // v1.20：收编不计分、不计拦截、不返还星能（封堵"无操作也能得分"）
+  assert('超时收编不计拦截清除', st.asteroidsCleared === cleared0,
     'delta=' + (st.asteroidsCleared - cleared0));
+  assert('超时收编不给拦截分', st.scoreIntercept === score0,
+    'delta=' + (st.scoreIntercept - score0));
+  assert('超时收编不返还星能（闯关模式）', st.budget === budget0,
+    'delta=' + (st.budget - budget0));
   assert('本波真实结算（waveActive=false）', st.waveActive === false);
+}
+
+/* ============ 1b. 挂机不给分：连续多波超时收编，收益必须恒为 0 ============ */
+console.log('--- 1b. 挂机无收益 ---');
+{
+  const st = freshCampaign(10);
+  const planet = clearToPlanet(st);
+  const cleared0 = st.asteroidsCleared, score0 = st.scoreIntercept, budget0 = st.budget;
+  let total = 0;
+  for (let round = 0; round < 3; round++) {
+    st.bodies.push(stuckSplitter(planet, 280 + round * 10, 240));
+    st.waveActive = true; st.waveQueue = []; st.waveElapsed = WAVE_TIMEOUT;
+    game.stepFrame(DT);
+    total++;
+  }
+  assert('三轮收编后拦截数不变', st.asteroidsCleared === cleared0,
+    'delta=' + (st.asteroidsCleared - cleared0));
+  assert('三轮收编后拦截分不变', st.scoreIntercept === score0,
+    'delta=' + (st.scoreIntercept - score0));
+  assert('三轮收编后星能不变', st.budget === budget0, 'delta=' + (st.budget - budget0));
+  assert('每轮都被真正清场（不堆积）', threats(st).length === 0, 'n=' + threats(st).length);
 }
 
 /* ============ 2. 超时收编：末波必须能通关（不被子体续命） ============ */
