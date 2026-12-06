@@ -18,6 +18,32 @@
   let fieldLines = [];   // {x,y,dx,dy,strength}
   let fieldTimer = 0;
 
+  // 「减少动效」的**画布侧**口径（M18）：CSS 只能降级 DOM 动画，而游戏的主运动源全在 canvas —
+  // 屏震（整屏位移）、全屏闪白/闪红（频闪）、母星受击震缩（缩放抖动），这些恰恰是
+  // 动效敏感与光敏性用户最在意的部分。此前 reduceMotion 只写了 html[data-motion]，canvas 完全没读它。
+  // 双通道与 css/motion.css 保持一致：游戏内设置 或 系统 prefers-reduced-motion 任一成立即降级。
+  // 系统偏好缓存一次并监听变化（matchMedia 每帧查询虽不贵，但没必要）；取不到时按"未降级"处理。
+  let osReduced = null;
+  function osPrefersReduced() {
+    if (osReduced !== null) return osReduced;
+    osReduced = false;
+    try {
+      if (typeof window.matchMedia !== 'function') return osReduced;
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      osReduced = !!(mq && mq.matches);
+      // 系统偏好运行中切换时同步（部分环境无 addEventListener，退回 addListener / 忽略）
+      if (mq) {
+        const onChange = function (e) { osReduced = !!(e && e.matches); };
+        if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+        else if (typeof mq.addListener === 'function') mq.addListener(onChange);
+      }
+    } catch (e) { osReduced = false; }
+    return osReduced;
+  }
+  function motionReduced(state) {
+    return !!(state && state.reduceMotion) || osPrefersReduced();
+  }
+
   // 画布尺寸口径（M9）：canvas.width 按整数存储，而 innerWidth * devicePixelRatio 可能是小数
   // （Windows 125% / 150% 缩放 + 奇数视口宽度即为常态）。原先用浮点值直接比较，会永远不等，
   // 导致每帧都进 resize()，而给 canvas.width 赋值会清空画布并重置上下文状态——高 DPI 下白耗一帧绘制。
@@ -93,9 +119,10 @@
 
   function drawBody(ctx, b, t, state) {
     if (b.type === 'planet') {
-      // 震缩：半径抖动 + 红光
+      // 震缩：半径抖动 + 红光。减少动效时去掉抖动（缩放属最易引发不适的动效），
+      // 但保留红光——那是不带位移的状态提示，属于该保留的可读性反馈。
       const punch = (state && state.planetPunch) || 0;
-      const jitter = punch > 0 ? (Math.sin(t * 30) * 0.08 * punch) : 0;
+      const jitter = (punch > 0 && !motionReduced(state)) ? (Math.sin(t * 30) * 0.08 * punch) : 0;
       const r = b.radius * (1 + jitter);
       // 受击红光
       if (punch > 0) {
@@ -354,9 +381,10 @@
     ctx.fillStyle = '#05070d';
     ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
-    // 屏震
+    // 屏震（减少动效时整屏位移直接取消；震感的等价提示由母星红光与 HUD 血条告警承担）
+    const reduced = motionReduced(state);
     ctx.save();
-    if (state.shake > 0) {
+    if (state.shake > 0 && !reduced) {
       const s = state.shake;
       ctx.translate((Math.random() - 0.5) * s, (Math.random() - 0.5) * s);
     }
@@ -572,7 +600,9 @@
 
     // 屏闪（覆盖全屏），在 ctx.restore() 之后画，不受屏震影响。
     // state.flashes 由 game.addFlash() 写入（红=母星受击、紫=黑洞吞噬/消失）。
-    if (state.flashes && state.flashes.length) {
+    // 减少动效时不再整屏闪烁（频闪是光敏性风险的主要来源）；受击/吞噬的反馈
+    // 仍由母星红光、HUD 血条告警与局部冲击波/粒子承担，状态可见性不受影响。
+    if (!reduced && state.flashes && state.flashes.length) {
       for (const f of state.flashes) {
         const a = clamp01(f.life / (f.maxLife || 0.3)) * (f.intensity || 1);
         ctx.fillStyle = String(f.color || 'rgba(255,80,90,0.35)')
