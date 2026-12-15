@@ -91,14 +91,40 @@
     o.start(t0); o.stop(t0 + dur + 0.02);
   }
 
+  // 噪声缓冲池（v1.21）。
+  // 此前每次爆破都在主线程新建一份噪声，并把 sampleRate × dur 个采样点用 JS 填满：
+  // 0.34s @44.1kHz ≈ 1.5 万点 / 59KB，实测填一次 0.13ms。高击杀率下同一帧可能触发
+  // 数十次（实测 58 次 ≈ 7.2ms 主线程 + 3.3MB 垃圾），足以吃掉一整帧预算并触发 GC。
+  // 现在同一时长只预生成 NOISE_VARIANTS 份、轮转复用。保留多个变体而非单份，是为了
+  // 避免同帧多次叠加时同一段噪声同相相加（听感上会变成一记爆音，且响度翻倍）。
+  const NOISE_VARIANTS = 4;
+  const noisePools = new Map();   // 'sr:dur' -> { bufs, i }
+
+  function noiseBuffer(dur) {
+    const key = ctx.sampleRate + ':' + dur;
+    let pool = noisePools.get(key);
+    if (!pool) {
+      const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
+      const bufs = [];
+      for (let v = 0; v < NOISE_VARIANTS; v++) {
+        const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+        bufs.push(buf);
+      }
+      pool = { bufs: bufs, i: 0 };
+      noisePools.set(key, pool);
+    }
+    const buf = pool.bufs[pool.i % pool.bufs.length];
+    pool.i += 1;
+    return buf;
+  }
+
   // 噪声爆破（用于撞击/重击质感）
   function noiseBurst(dur, gain) {
     if (!enabled || !ctx) return;
     const t0 = ctx.currentTime;
-    const n = Math.max(1, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, n, ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const buf = noiseBuffer(dur);
     const src = ctx.createBufferSource(); src.buffer = buf;
     const g = ctx.createGain();
     g.gain.setValueAtTime(gain, t0);
@@ -118,9 +144,31 @@
 
   function isEnabled() { return enabled; }
 
+  // 同名音效合并（v1.21）。
+  // 同一帧里几十个天体被清掉时，同名音效会各自建节点并同时起播：既浪费音频线程，
+  // 听感上也只是糊成一记爆音（多份 0.3 增益叠加直接削顶）。给每个音效名一个最小
+  // 间隔，间隔内的重复触发直接丢弃——单次反馈本来就在听觉融合范围内。
+  const MIN_GAP = {
+    place: 0.025, boom: 0.045, hit: 0.060, suck: 0.050, split: 0.040,
+    flee: 0.050, bossHit: 0.050, pulse: 0.060, prop: 0.060, stasis: 0.060,
+    gameover: 0.200,
+  };
+  const DEFAULT_MIN_GAP = 0.030;
+  const lastAt = Object.create(null);
+
   function play(name) {
     if (!enabled) return;
     init();
+    if (!ctx) return;
+    // 仅在 running 时做合并判断：未解锁/被挂起时 currentTime 不前进，
+    // 若在此刻记时间戳，解锁后第一个音会被误判成"重复"而丢掉。
+    if (ctx.state === 'running') {
+      const gap = MIN_GAP[name] != null ? MIN_GAP[name] : DEFAULT_MIN_GAP;
+      const t = ctx.currentTime;
+      const prev = lastAt[name];
+      if (prev != null && t - prev < gap) return;
+      lastAt[name] = t;
+    }
     switch (name) {
       case 'place': // 放置：短促清脆上滑
         tone({ type: 'triangle', f0: 520, f1: 760, dur: 0.10, gain: 0.16 });

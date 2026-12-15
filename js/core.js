@@ -39,6 +39,12 @@
   const BLACKHOLE_FADE = 1.5;
   // 粒子总量上限（超出时淘汰最旧粒子，避免同帧大量爆炸造成内存/绘制尖峰）
   const MAX_PARTICLES = 800;
+  // 冲击波环与屏闪上限（v1.21）：二者此前无上限。黑洞在单帧吞掉一批威胁时，每个受害者
+  // 都各推一个环 + 一次全屏屏闪，实测单帧可见 13 个环 / 12 次全屏填充——全屏填充是
+  // 逐像素混色，代价与数量线性相关。环与闪都是「瞬时反馈」，多到一定程度后视觉上
+  // 已经糊成一片，保留最旧的几个反而更清楚，故按 FIFO 淘汰。
+  const MAX_SHOCKWAVES = 24;
+  const MAX_FLASHES = 4;
   // 减速额度（P0-1）：慢动作由「无限开关」改为有限资源，避免常开 0.25× 把 30 关的
   // 递增难度（血量 28→16 / 星能 650→380 / 波数 8→22 / 难度 0.50→1.45）整体抹平。
   // 扣减口径为真实帧时间：1 秒额度 = 1 秒真实减速，玩家成本可预期；
@@ -262,6 +268,8 @@
   SS.BLACKHOLE_LIFE = BLACKHOLE_LIFE;
   SS.BLACKHOLE_FADE = BLACKHOLE_FADE;
   SS.MAX_PARTICLES = MAX_PARTICLES;
+  SS.MAX_SHOCKWAVES = MAX_SHOCKWAVES;
+  SS.MAX_FLASHES = MAX_FLASHES;
   SS.SLOW_QUOTA_MAX = SLOW_QUOTA_MAX;
   SS.SLOW_REFUND_PER_WAVE = SLOW_REFUND_PER_WAVE;
   SS.SLOW_LOW_RATIO = SLOW_LOW_RATIO;

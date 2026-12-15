@@ -4,7 +4,8 @@
   'use strict';
   const SS = window.SS || (window.SS = {});
   const {
-    MAX_TOTAL_BODIES, PROP_MAX_EACH, MAX_PARTICLES, SLOW_QUOTA_MAX, SLOW_REFUND_PER_WAVE,
+    MAX_TOTAL_BODIES, PROP_MAX_EACH, MAX_PARTICLES, MAX_SHOCKWAVES = 24, MAX_FLASHES = 4,
+    SLOW_QUOTA_MAX, SLOW_REFUND_PER_WAVE,
     SLOW_LOW_RATIO, CHAPTERS, state, clamp, rand,
     randInt, lerp,
   } = SS;
@@ -331,7 +332,11 @@
 
   // ===== 撞击动画工具 =====
   // 在指定位置触发冲击波环（多色支持）
+  // v1.21：加上限。环是纯瞬时反馈，同帧几十个叠在一起只剩一团白，且每个都要一次
+  // 描边（含每帧一次颜色字符串重建）。超出时淘汰最旧的，保证新反馈一定可见。
   function spawnShockwave(x, y, maxRadius, color, life) {
+    const overflow = state.shockwaves.length + 1 - MAX_SHOCKWAVES;
+    if (overflow > 0) state.shockwaves.splice(0, overflow);
     state.shockwaves.push({
       x, y, radius: 0,
       maxRadius: maxRadius,
@@ -340,7 +345,10 @@
     });
   }
   // 在指定位置产生屏闪（颜色 + 强度）
+  // v1.21：加上限。屏闪是整屏 fillRect，代价与数量线性相关；叠超过 4 层后亮度早已饱和。
   function addFlash(color, intensity) {
+    const overflow = state.flashes.length + 1 - MAX_FLASHES;
+    if (overflow > 0) state.flashes.splice(0, overflow);
     state.flashes.push({
       color: color || 'rgba(255,80,90,0.35)',
       life: 0.30, maxLife: 0.30,
