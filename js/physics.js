@@ -186,10 +186,15 @@
         if (b.dead || a.dead) continue;
 
         // 物理接触（非母星天体相撞 → 一起炸毁；撞母星 → 母星扣血）
+        // v1.22（M24）：用平方距离判相交，不再调 Math.hypot。
+        // Math.hypot 要做溢出/下溢的缩放与多步舍入，V8 下比 sqrt 还慢一个量级；这里是
+        // O(N²) 成对内层最热的一条判距（预测线每帧还要跑 120 步 stepSystem），实测占
+        // stepSystem 约 35%。dx²+dy² > (ra+rb)² 与 hypot > ra+rb 数学等价，坐标是百像素
+        // 量级（远小于 1e154），不会溢出；半径缺失时两边都是 NaN、比较为 false，旧行为不变。
         const dx = b.x - a.x;
         const dy = b.y - a.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > a.radius + b.radius) continue;
+        const rr = a.radius + b.radius;
+        if (dx * dx + dy * dy > rr * rr) continue;
 
         // 两个不可动天体（如两个黑洞）互不作用
         if (a.immovable && b.immovable) continue;
