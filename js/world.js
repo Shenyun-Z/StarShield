@@ -443,9 +443,14 @@
   }
   function clearSelection() { state.selectedBody = null; }
   // 操作面板数据（升级差价 / 回收返还 / 专精切换），UI 只读不改
+  // v1.23：canRecycle / canUpgrade 必须把「禁回收升级」修饰符算进去——此前前者恒为 true、
+  // 后者不看修饰符，于是在隐藏关·双倍绝境 / 挑战 25~40 关 / 含该修饰符的每日关里，
+  // 面板把必被拒绝的升级、回收显示成可点按钮，点了才弹"本关禁止…"。规则口径始终来自
+  // recycleBody / upgradeBody 的同一判定（SS.hasModifier('noRecycle')），这里只是提前告诉 UI。
   function getBodyActionInfo(body) {
     if (!body) return null;
     const isBH = body.type === 'blackhole';
+    const blockedRecycle = SS.hasModifier('noRecycle');
     const def = body.placedType ? SS.STAR_TYPES[body.placedType] : null;
     const specId = isBH ? null : (body.spec || DEFAULT_SPEC);
     const spec = isBH ? null : physics.specDef(specId);
@@ -462,11 +467,13 @@
       spec: specId,
       specName: spec ? spec.name : '',
       refund: recycleRefundOf(body),
-      canRecycle: true,
-      canUpgrade: !!nextKey && state.budget >= delta,
+      canRecycle: !blockedRecycle,
+      recycleReason: blockedRecycle ? '本关禁止回收' : '',
+      canUpgrade: !blockedRecycle && !!nextKey && state.budget >= delta,
       upgradeName: nextKey ? SS.STAR_TYPES[nextKey].name : '',
       upgradeDelta: delta,
-      upgradeReason: nextKey ? (state.budget >= delta ? '' : '星能不足') : (isBH ? '黑洞不可升级' : '已达最高档位'),
+      upgradeReason: blockedRecycle ? '本关禁止升级'
+        : (nextKey ? (state.budget >= delta ? '' : '星能不足') : (isBH ? '黑洞不可升级' : '已达最高档位')),
       // 专精互转信息（黑洞不参与）
       switchName: otherSpec ? otherSpec.name : '',
       switchDelta: switchDelta,

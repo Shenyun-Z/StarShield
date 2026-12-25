@@ -384,6 +384,7 @@
       game.updateHud();
       // 控制条状态（减速额度 / 撤销可用性 / 开关态）+ 星体操作面板 + 轻提示
       UI.syncControlButtons();
+      UI.syncStarBarLock();  // v1.23：规则禁用档位（禁黑洞）与按钮禁用态同口径
       syncSettingsUI();     // v1.13：设置行状态（含「减少动效」→ html[data-motion]）
       syncPauseUI();        // v1.13：暂停覆盖层显隐与摘要（脏检查，暂停中零额外计算）
       UI.syncBodyPanel();

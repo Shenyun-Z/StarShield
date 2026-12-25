@@ -257,23 +257,23 @@
       <div class="star-bar-main">
         <span class="star-bar-label">放置</span>
         <!-- 价格标签由 JS 按当前专精刷新（id 供 syncStarBarPrices 定位）；静态文本是"未执行脚本"时的兜底基准价 -->
-        <button class="star-opt" data-star="small">
+        <button class="star-opt" id="star-small" data-star="small">
           <svg class="ic"><use href="#ic-orbit"/></svg>
           <span class="so-name">小行星</span><small id="starCost-small">50</small>
         </button>
-        <button class="star-opt" data-star="mid">
+        <button class="star-opt" id="star-mid" data-star="mid">
           <svg class="ic"><use href="#ic-planet"/></svg>
           <span class="so-name">中行星</span><small id="starCost-mid">150</small>
         </button>
-        <button class="star-opt selected" data-star="large">
+        <button class="star-opt selected" id="star-large" data-star="large">
           <svg class="ic"><use href="#ic-planet"/></svg>
           <span class="so-name">大行星</span><small id="starCost-large">300</small>
         </button>
-        <button class="star-opt" data-star="star">
+        <button class="star-opt" id="star-star" data-star="star">
           <svg class="ic"><use href="#ic-star"/></svg>
           <span class="so-name">恒星</span><small id="starCost-star">500</small>
         </button>
-        <button class="star-opt bh" data-star="blackhole">
+        <button class="star-opt bh" id="star-blackhole" data-star="blackhole">
           <svg class="ic"><use href="#ic-blackhole"/></svg>
           <span class="so-name">黑洞</span><small id="starCost-blackhole">1500</small>
         </button>

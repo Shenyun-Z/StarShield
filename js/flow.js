@@ -510,12 +510,17 @@
       }
       // 额外任务提示（只判不罚的附加目标）
       const task = lvl.task ? lvl.task.text : '';
+      // 本局规则（v1.23）：挑战修饰符 / 隐藏关特殊规则在开局横幅里逐条列出，
+      // 让玩家在操作前就知道"哪些按钮会被禁用"，而不是点下去才看到拒绝提示。
+      // 数据与面板禁用态同源（state.modifiers → hasModifier），不另起一套推导。
+      const modNames = (SS.getActiveModifiers ? SS.getActiveModifiers() : []).map(m => m.name).join(' · ');
       // 图标统一为内联 SVG（v1.13）：与 HUD / 按钮同一套图标体系，不再混用 emoji
       banner.innerHTML =
         `<div class="lb-name">${lvl.name}</div>` +
         (story ? `<div class="lb-story">${story}</div>` : '') +
         `<div class="lb-goal"><svg class="ic ic-sm"><use href="#ic-target"/></svg>目标：${goal}</div>` +
         (task ? `<div class="lb-task"><svg class="ic ic-sm"><use href="#ic-star"/></svg>额外任务：${task}</div>` : '') +
+        (modNames ? `<div class="lb-rule"><svg class="ic ic-sm"><use href="#ic-lock"/></svg>本局规则：${modNames}</div>` : '') +
         (fail ? `<div class="lb-fail"><svg class="ic ic-sm"><use href="#ic-alert"/></svg>失败：${fail}</div>` : '');
       banner.classList.add('show');
       clearTimeout(banner._t);

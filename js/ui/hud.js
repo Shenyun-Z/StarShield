@@ -47,6 +47,7 @@
     if (!bar) return;
     const opts = bar.querySelectorAll('.star-opt');
     opts.forEach(o => o.addEventListener('click', () => {
+      if (o.disabled) return;            // 规则锁定的档位（如「禁黑洞」）不可选中
       opts.forEach(x => x.classList.remove('selected'));
       o.classList.add('selected');
       UI.selStarType = o.dataset.star;
@@ -196,12 +197,44 @@
         : '切换专精');
       if (swBtn.disabled !== !info.canSwitch) swBtn.disabled = !info.canSwitch;
     }
-    setBpText(ui('bpUpgrade'), info.upgradeName
-      ? ('升级 → ' + info.upgradeName + '（-' + info.upgradeDelta + '）')
-      : ('升级（' + info.upgradeReason + '）'));
-    setBpText(ui('bpRecycle'), '回收（+' + info.refund + '）');
+    // 升级 / 回收按钮（v1.23）：可用性与文案都取自 game.getBodyActionInfo（与规则层同源），
+    // 不可用时置灰并写出原因（如「本关禁止回收」/「星能不足」），不再把必被拒绝的操作显示成可点。
     const up = ui('bpUpgrade');
-    if (up && up.disabled !== !info.canUpgrade) up.disabled = !info.canUpgrade;
+    if (up) {
+      setBpText(up, info.canUpgrade
+        ? ('升级 → ' + info.upgradeName + '（-' + info.upgradeDelta + '）')
+        : ('升级（' + info.upgradeReason + '）'));
+      if (up.disabled !== !info.canUpgrade) up.disabled = !info.canUpgrade;
+    }
+    const rc = ui('bpRecycle');
+    if (rc) {
+      setBpText(rc, info.canRecycle
+        ? ('回收（+' + info.refund + '）')
+        : ('回收（' + (info.recycleReason || '不可回收') + '）'));
+      if (rc.disabled !== !info.canRecycle) rc.disabled = !info.canRecycle;
+    }
+  }
+  // ===== 星体栏规则锁定（v1.23）=====
+  // 修饰符禁用的档位与按钮禁用态同口径（目前唯一会禁用档位的是「禁黑洞」）。
+  // 逐帧调用但全程脏检查；若当前选中的正是被锁档位（上一关选了黑洞 → 这一关禁黑洞），
+  // 自动回退到默认大行星并同步高亮，避免"点一次画布只弹一次拒绝提示"。
+  const STAR_LOCK_MOD = { blackhole: 'noBlackhole' };
+  const STAR_FALLBACK_TYPE = 'large';
+  function syncStarBarLock() {
+    let fallback = false;
+    for (const key in STAR_LOCK_MOD) {
+      const locked = game.state.gameStarted && game.hasModifier(STAR_LOCK_MOD[key]);
+      const btn = ui('star-' + key);
+      if (btn && btn.disabled !== locked) btn.disabled = locked;
+      if (locked && UI.selStarType === key) { UI.selStarType = STAR_FALLBACK_TYPE; fallback = true; }
+    }
+    if (fallback) {
+      document.querySelectorAll('.star-opt').forEach(el => {
+        if (el.dataset && el.dataset.star === UI.selStarType) el.classList.add('selected');
+        else el.classList.remove('selected');
+      });
+      syncSpecUI();
+    }
   }
   // ===== 一次性道具（P2）=====
   // 激活流程：点击道具槽选中 → 在画布上点击释放（与放置星体、点选星体互斥）→ Esc 取消
@@ -444,6 +477,7 @@
   UI.propNameOf = propNameOf;
   UI.doUndo = doUndo;
   UI.syncControlButtons = syncControlButtons;
+  UI.syncStarBarLock = syncStarBarLock;
   UI.syncWavePreview = syncWavePreview;
   UI.syncBodyPanel = syncBodyPanel;
   UI.syncPropBar = syncPropBar;

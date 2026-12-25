@@ -201,3 +201,15 @@
   border: 1px solid rgba(255, 226, 138, 0.35);
   border-radius: var(--r-pill);
 }
+/* 本局规则（v1.23）：挑战修饰符 / 隐藏关特殊规则，与「额外任务」同形制、紫色系区分 */
+#levelBanner .lb-rule {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 4px 12px;
+  font-size: var(--fs-md);
+  color: var(--violet);
+  background: rgba(32, 24, 54, 0.82);
+  border: 1px solid rgba(170, 120, 255, 0.4);
+  border-radius: var(--r-pill);
+  line-height: 1.5;
+}
