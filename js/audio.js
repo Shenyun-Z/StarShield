@@ -144,6 +144,13 @@
 
   function isEnabled() { return enabled; }
 
+  // 清除进度时复位音效开关（v1.24）：与 clearAllProgress 的「存档已删除 → 内存同步复位」
+  // 同一口径。只删存档键、不写回 'on'——写回会在刚清空的 localStorage 里留下一枚残留键。
+  function clearPref() {
+    enabled = true;
+    try { localStorage.removeItem('starshield_audio'); } catch (e) {}
+  }
+
   // 同名音效合并（v1.21）。
   // 同一帧里几十个天体被清掉时，同名音效会各自建节点并同时起播：既浪费音频线程，
   // 听感上也只是糊成一记爆音（多份 0.3 增益叠加直接削顶）。给每个音效名一个最小
@@ -215,6 +222,7 @@
 
   const audio = { init: init, unlock: unlock, play: play,
                   setEnabled: setEnabled, isEnabled: isEnabled,
-                  setVolume: setVolume, getVolume: getVolume };
+                  setVolume: setVolume, getVolume: getVolume,
+                  clearPref: clearPref };
   global.audio = audio;
 })(typeof window !== 'undefined' ? window : globalThis);

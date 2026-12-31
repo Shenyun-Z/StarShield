@@ -27,6 +27,30 @@
     return html;
   }
 
+  // ===== 本关规则口径（v1.24，唯一真源）=====
+  // 关卡卡片与「开始」按钮下方提示必须读同一份结果。此前两处各自算：卡片认「星能减半」并按
+  // round(budget/2) 展示，提示却直接写 lv.budget —— 挑战 13~40 关、隐藏关「无声围城」与
+  // 每日挑战里，提示上的星能比卡片和实战开局的都多一倍。
+  // 修饰符来源按模式区分，但都归口到这里：
+  //   · 挑战：按关卡序号确定性挂载（challengeModifiersFor）；
+  //   · 关卡自带：闯关隐藏关（level.modifiers）与每日挑战（makeDailyChallenge 写进 level.modifiers）。
+  // 每日挑战此前在卡片上既没有修饰符标签、又按原始预算展示星能（挂「星能减半」的日子卡片数字
+  // 是实际的两倍）—— 同族遗漏，v1.24 一并收口。
+  function modifierIdsFor(mode, lv, idx) {
+    if (mode === 'challenge') return game.challengeModifiersFor(idx);
+    if (lv && Array.isArray(lv.modifiers)) return lv.modifiers.slice();
+    return [];
+  }
+  // 实际生效的初始星能（与 game.js setupLevel 的预算口径一致）
+  function effectiveBudgetOf(lv, modIds) {
+    const half = modIds.indexOf('halfBudget') >= 0;
+    return { budget: half ? Math.round(lv.budget * 0.5) : lv.budget, halfBudget: half };
+  }
+  function budgetLabel(lv, modIds) {
+    const eff = effectiveBudgetOf(lv, modIds);
+    return eff.budget + ' 星能' + (eff.halfBudget ? '（减半）' : '');
+  }
+
   // ===== 菜单：关卡卡片渲染 =====
   function renderLevelCards() {
     const wrap = document.getElementById('levelCards');
@@ -55,8 +79,11 @@
       if (UI.selMode === 'campaign' || UI.selMode === 'challenge') {
         const ch = chapters.filter(c => c.from === idx)[0];
         if (ch) {
+          // 章节星数按当前模式的星表统计：挑战模式有自己的挑战星（challenge.stars），
+          // 此前一律读闯关星表 —— 挑战页的章节标题显示的其实是闯关星数（v1.24 修）。
+          const starOf = (UI.selMode === 'challenge') ? game.challengeStarsForLevel : game.starsForLevel;
           let stars = 0;
-          for (let k = ch.from; k <= ch.to; k++) stars += game.starsForLevel(k);
+          for (let k = ch.from; k <= ch.to; k++) stars += starOf(k);
           const maxStars = (ch.to - ch.from + 1) * 3;
           const head = document.createElement('div');
           head.className = 'chapter-head';
@@ -100,9 +127,7 @@
         : '';
       // 挑战修饰符标签（v1.10）：逐条列出，玩家一眼看到本关的额外限制
       let modsRow = '';
-      let modIds = (UI.selMode === 'challenge') ? game.challengeModifiersFor(idx) : [];
-      // 隐藏关自带特殊规则（与挑战模式的修饰符同源机制）
-      if (UI.selMode === 'campaign' && lv.hidden && Array.isArray(lv.modifiers)) modIds = lv.modifiers.slice();
+      const modIds = modifierIdsFor(UI.selMode, lv, idx);
       if (modIds.length) {
         const names = modIds.map(id => {
           const d = (game.MODIFIERS || []).filter(m => m.id === id)[0];
@@ -111,9 +136,9 @@
         modsRow = `<div class="lc-mods">${names.map(n => '<span class="mod-chip">' + n + '</span>').join('')}</div>`;
       }
       // 显示实际生效的初始星能（挑战的「星能减半」会让卡片数字与实战一致，避免文案误导）
-      const halfBudget = modIds.indexOf('halfBudget') >= 0;
-      const shownBudget = halfBudget ? Math.round(lv.budget * 0.5) : lv.budget;
-      const budgetNote = halfBudget ? '（减半）' : '';
+      const effBudget = effectiveBudgetOf(lv, modIds);
+      const shownBudget = effBudget.budget;
+      const budgetNote = effBudget.halfBudget ? '（减半）' : '';
       // 额外任务徽章（v1.10）：只判不罚的附加目标；已达成点亮
       let taskRow = '';
       if (lv.task && (UI.selMode === 'campaign' || UI.selMode === 'challenge' || UI.selMode === 'daily')) {
@@ -179,13 +204,15 @@
       return;
     }
     if (btn) btn.disabled = false;
+    // v1.24：提示里的星能同样取「生效后」的口径（与关卡卡片、开局实际预算同源）
+    const mods = modifierIdsFor(UI.selMode, lv, UI.selLevelIndex);
     if (UI.selMode === 'campaign') {
       btn.textContent = '开始 · 闯关模式';
-      hint.textContent = `${lv.name} · ${lv.health} 血 · ${lv.budget} 星能`;
+      hint.textContent = `${lv.name} · ${lv.health} 血 · ${budgetLabel(lv, mods)}`
+        + (mods.length ? ` · ${mods.length} 项修饰符` : '');
     } else if (UI.selMode === 'challenge') {
       btn.textContent = '开始 · 挑战模式';
-      const mods = game.challengeModifiersFor(UI.selLevelIndex);
-      hint.textContent = `${lv.name} · ${mods.length} 项修饰符 · ${lv.health} 血 · ${lv.budget} 星能`;
+      hint.textContent = `${lv.name} · ${mods.length} 项修饰符 · ${lv.health} 血 · ${budgetLabel(lv, mods)}`;
     } else if (UI.selMode === 'daily') {
       btn.textContent = '开始 · 每日挑战';
       const d = game.getDailyState();

@@ -54,7 +54,10 @@
   // 记录每个星体的轨迹。由于是全系统真实演化（含引力互扰、合并、撞星），
   // 预测线会与星体实际运行高度一致，不会"飘忽"。
   // 返回 { paths:[{x,y}...] }，与传入 bodies 顺序一一对应（含母星，母星为单点）。
-  function simulateFuture(bodies, opts) {
+  //
+  // v1.24：可选第三参 scratch（见 createScratch）——传入时全部中间对象池化复用，
+  // 不传时与旧版逐位等价（全新分配）。
+  function simulateFuture(bodies, opts, scratch) {
     opts = opts || {};
     const dt = (opts.dt != null) ? opts.dt : physics.PREDICT_DT;
     let duration = (opts.duration != null) ? opts.duration : physics.PREDICT_DUR;
@@ -65,10 +68,41 @@
     // 降采样：每 sampleEvery 步记录一个轨迹点，兼顾"细步长高保真"与"绘制不过密"。
     const sampleEvery = (opts.sampleEvery != null) ? opts.sampleEvery : 2;
 
-    // 浅克隆整系统（星体为纯数据对象、无方法，浅拷贝即可，绝不污染真实 state）
-    const clones = bodies.map(function (b) { return Object.assign({}, b); });
-    const paths = clones.map(function (c) { return [{ x: c.x, y: c.y }]; });
-    const prevDead = clones.map(function (c) { return c.dead; });  // 上一步是否已死
+    const pooled = !!(scratch && Array.isArray(scratch.clones));
+    let clones, paths, prevDead, aabbs;
+    let pcur = 0;                                   // 池化采样点游标（每次调用从头开始）
+    if (pooled) {
+      clones = scratch.clones; paths = scratch.paths;
+      prevDead = scratch.prevDead; aabbs = scratch.aabbs;
+      // 克隆池：逐键覆盖 + 删掉上一轮残留的键（上一轮天体可能带 dead/trail/vertices 等，本轮没有）
+      for (let i = 0; i < N; i++) {
+        let c = clones[i];
+        if (!c) c = clones[i] = {};
+        const src = bodies[i];
+        for (const k in c) { if (!Object.prototype.hasOwnProperty.call(src, k)) delete c[k]; }
+        for (const k in src) c[k] = src[k];
+      }
+      clones.length = N;
+      prevDead.length = N;
+      paths.length = N;
+      for (let i = 0; i < N; i++) {
+        let p = paths[i];
+        if (!p) p = paths[i] = [];
+        p.length = 0;
+        let pt = scratch.points[pcur];
+        if (!pt) pt = scratch.points[pcur] = { x: 0, y: 0 };
+        pcur++;
+        pt.x = clones[i].x; pt.y = clones[i].y;
+        p.push(pt);
+        prevDead[i] = clones[i].dead;              // 上一步是否已死
+      }
+      aabbs.length = N;
+    } else {
+      // 浅克隆整系统（星体为纯数据对象、无方法，浅拷贝即可，绝不污染真实 state）
+      clones = bodies.map(function (b) { return Object.assign({}, b); });
+      paths = clones.map(function (c) { return [{ x: c.x, y: c.y }]; });
+      prevDead = clones.map(function (c) { return c.dead; });  // 上一步是否已死
+    }
 
     const steps = Math.max(1, Math.round(duration / dt));
     for (let s = 1; s <= steps; s++) {
@@ -80,15 +114,27 @@
         // 采样点照常记录；另外"本步刚死"的归宿点**无论是否为采样步都必须补记**（M15）：
         // 否则高速相遇点若落在两个采样步之间（sampleEvery=2，奇步），双双判死时最后一段
         // 轨迹会整体丢失，evaluateRisk 看不到相遇 → 预测线判蓝、实际却撞毁。
-        if (sampled || c.dead) paths[i].push({ x: c.x, y: c.y });
+        if (sampled || c.dead) {
+          let pt;
+          if (pooled) {
+            pt = scratch.points[pcur];
+            if (!pt) pt = scratch.points[pcur] = { x: 0, y: 0 };
+            pcur++;
+            pt.x = c.x; pt.y = c.y;
+          } else {
+            pt = { x: c.x, y: c.y };
+          }
+          paths[i].push(pt);
+        }
       }
       for (let i = 0; i < clones.length; i++) prevDead[i] = clones[i].dead;
     }
     // 每条路径的包围盒（M3 空间剪枝用）：整条轨迹的 AABB，一次 O(N·P) 计算，
     // 供 evaluateRisk 先用"包围盒不相交 → 整条跳过"排除绝大多数天体对，
     // 把逐段圆检测从 O(N²·P) 降到"少量候选 + 精确检测"。
-    const aabbs = new Array(clones.length);
-    for (let i = 0; i < clones.length; i++) {
+    const boxCount = clones.length;
+    if (!pooled) aabbs = new Array(boxCount);
+    for (let i = 0; i < boxCount; i++) {
       const p = paths[i];
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (let k = 0; k < p.length; k++) {
@@ -98,10 +144,29 @@
         if (q.y < minY) minY = q.y;
         if (q.y > maxY) maxY = q.y;
       }
-      aabbs[i] = { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
+      if (pooled) {
+        let box = aabbs[i];
+        if (!box) box = aabbs[i] = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+        box.minX = minX; box.minY = minY; box.maxX = maxX; box.maxY = maxY;
+      } else {
+        aabbs[i] = { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
+      }
     }
     // 返回：全部天体路径 paths、原始 bodies（供按索引发掘碰撞特征）、相邻点真实时间间隔 sampleDt
     return { paths: paths, bodies: bodies, sampleDt: sampleEvery * dt, aabbs: aabbs };
+  }
+
+  /* ============ 零分配工作区（v1.24） ============ */
+  // 提示线每帧都要对整系统做一次前向模拟。实测高负载（61 体）下一次 simulateFuture 要新建
+  // 61 个克隆 + 约 3700 个轨迹点对象 + 61 个包围盒，evaluateRisk 还要再建 60 个候选数组与结果对象
+  // —— 全是「本次调用 → 立即消费」的临时对象，没有跨帧保留的价值（整帧 GC 摊还约 0.2ms）。
+  // 工作区把这些对象池化复用：调用方显式持有并传入，并须保证返回值只在本帧内使用
+  // （下一次对同一工作区的调用会原地覆盖这些数组与对象）。
+  // 不传 scratch 时仍走全新分配路径：公共 API 的语义与别名安全完全不变
+  // （测试、探针与既有调用方可以继续持有 sim / risk 结果）。
+  function createScratch() {
+    return { clones: [], paths: [], points: [], aabbs: [], prevDead: [],
+             candidates: [], entry: { x: 0, y: 0 }, outPath: [], risk: null };
   }
 
   /* ============ 风险评估：三色 + 轨迹截断 ============ */
@@ -116,7 +181,9 @@
   //   2) 黑洞吞噬判定半径 = 黑洞半径 + 自身半径（与 stepSystem 一致，原只比黑洞半径→永为蓝）；
   //   3) 沿路径逐段求"入口点"并从碰撞点截断轨迹，避免画穿天体还被判可通行（整段检测防隧穿）；
   //   4) 删除"末端点落在母星 2R 内即无条件标红"的启发式——擦边/转向也会中招，误导玩家。
-  function evaluateRisk(sim, ownerIndex, star) {
+  // v1.24：可选第四参 scratch（见 createScratch）——候选表 / 入口点 / 截断路径 / 结果对象
+  // 全部从工作区复用；不传时与旧版逐位等价（全新分配）。
+  function evaluateRisk(sim, ownerIndex, star, scratch) {
     const paths = sim.paths;
     const bodies = sim.bodies;
     const owner = bodies[ownerIndex];
@@ -129,7 +196,8 @@
     // 「本天体轨迹包围盒外扩 rr」之内 → 包围盒不相交即可安全跳过（无漏判）。
     const aabbs = sim.aabbs;
     const ownerBox = aabbs ? aabbs[ownerIndex] : null;
-    const candidates = [];
+    const candidates = (scratch && Array.isArray(scratch.candidates)) ? scratch.candidates : [];
+    candidates.length = 0;
     for (let k = 0; k < bodies.length; k++) {
       if (k === ownerIndex) continue;
       const o = bodies[k];
@@ -169,7 +237,13 @@
         collideIdx = i;
         entryU = bestU;
         // 入口点取本天体在该区间 u 处的位置（插值），而非目标采样点，截断才落在真实接触面
-        entry = { x: p0.x + (p1.x - p0.x) * bestU, y: p0.y + (p1.y - p0.y) * bestU };
+        if (scratch && scratch.entry) {
+          entry = scratch.entry;
+          entry.x = p0.x + (p1.x - p0.x) * bestU;
+          entry.y = p0.y + (p1.y - p0.y) * bestU;
+        } else {
+          entry = { x: p0.x + (p1.x - p0.x) * bestU, y: p0.y + (p1.y - p0.y) * bestU };
+        }
         if (o.isStar)         { level = 'red';  hitMother = true; }
         else if (o.immovable) { level = 'green'; captured = true; }
         else                  { level = 'red'; }
@@ -179,8 +253,15 @@
 
     let outPath, endX, endY;
     if (collideIdx >= 0) {
-      outPath = ownerPath.slice(0, collideIdx + 1);
-      outPath.push(entry);    // 截到进入碰撞圈的那一点，避免画穿天体
+      if (scratch && Array.isArray(scratch.outPath)) {
+        outPath = scratch.outPath;
+        outPath.length = collideIdx + 1;
+        for (let q = 0; q <= collideIdx; q++) outPath[q] = ownerPath[q];
+        outPath.push(entry);
+      } else {
+        outPath = ownerPath.slice(0, collideIdx + 1);
+        outPath.push(entry);    // 截到进入碰撞圈的那一点，避免画穿天体
+      }
       endX = entry.x; endY = entry.y;
     } else {
       outPath = ownerPath;
@@ -192,6 +273,13 @@
     // 纯附加字段，不影响既有判定与其它返回值的语义/精度。
     // M15：命中发生在区间内部时按 entryU 细分，倒计时不再整体延后一个采样步。
     const hitTime = hitMother ? (collideIdx + entryU) * sim.sampleDt : 0;
+    if (scratch) {
+      let r = scratch.risk;
+      if (!r) r = scratch.risk = {};
+      r.level = level; r.path = outPath; r.endX = endX; r.endY = endY;
+      r.captured = captured; r.hitMother = hitMother; r.hitTime = hitTime;
+      return r;
+    }
     return { level: level, path: outPath, endX: endX, endY: endY,
              captured: captured, hitMother: hitMother, hitTime: hitTime };
   }
@@ -200,6 +288,7 @@
   const predictor = {
     simulateFuture: simulateFuture,
     evaluateRisk: evaluateRisk,
+    createScratch: createScratch,
   };
 
   global.predictor = predictor;

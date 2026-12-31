@@ -101,8 +101,15 @@
             : (slowed ? '时间：减速 · ' + sm.quota.toFixed(1) + 's'
                       : '时间：正常 · ' + Math.ceil(sm.quota) + 's'));
       setBtnText(slowBtn, txt);
-      setBtnClass(slowBtn, 'low', sm.low && !sm.exhausted, 'slowLow');
-      setBtnClass(slowBtn, 'exhausted', sm.exhausted, 'slowExhausted');
+      // v1.24：「禁减速」与「禁黑洞 / 禁回收升级」同一口径——被规则锁死的操作真正置灰，
+      // 不再只是换文案（此前仍可点、点了只弹提示；且额度被清波返还后还会挂上 low / exhausted
+      // 琥珀类，看起来像「额度告急」）。禁用态下一并不挂额度类，样式只表达「本关禁用」。
+      if (UI.uiCache.slowDisabled !== sm.disabled) {
+        UI.uiCache.slowDisabled = sm.disabled;
+        slowBtn.disabled = sm.disabled;
+      }
+      setBtnClass(slowBtn, 'low', !sm.disabled && sm.low && !sm.exhausted, 'slowLow');
+      setBtnClass(slowBtn, 'exhausted', !sm.disabled && sm.exhausted, 'slowExhausted');
     }
     // 撤销（P0-2）：无可用历史时置灰
     const undoBtn = ui('undoBtn');
@@ -360,6 +367,7 @@
     // 时间减速（P0-1）：唯一入口是 game.toggleSlowMotion()，由 game 判定额度；
     // input 不再直接写 state.timeScale（避免出现"额度未扣、倍率已变"的分叉）。
     slowBtn.addEventListener('click', () => {
+      if (slowBtn.disabled) return;          // 规则禁用态（本关无减速）：不弹提示、不调规则层
       const r = game.toggleSlowMotion();
       if (r && !r.ok && r.reason) UI.flashMessage(r.reason);
       syncControlButtons();
@@ -455,6 +463,19 @@
     // 重置选择状态：回到生存模式第 0 关
     UI.selMode = 'survival';
     UI.selLevelIndex = 0;
+    // v1.24：界面层的其余「进行中」状态也一并复位——道具选中态、星体档位与专精。
+    // 存档已清空，留在内存里的旧选择会带进下一局（选着上一局的道具槽、档位停在黑洞上）。
+    UI.selProp = null;
+    UI.selStarType = 'large';
+    UI.selStarSpec = 'gravity';
+    // 音效开关由 audio 模块自管（不在 starshield_settings 里），清除进度同样复位；
+    // 不给 clearPref 的环境保持旧行为（仅清理进度，不动音效）。
+    if (typeof audio !== 'undefined' && audio && typeof audio.clearPref === 'function') audio.clearPref();
+    // 档位/专精高亮与参数预览按复位后的默认值重画（黑洞等高档位不再保持选中态）
+    document.querySelectorAll('.star-opt').forEach(b => {
+      if (b.dataset.star === UI.selStarType) b.classList.add('selected'); else b.classList.remove('selected');
+    });
+    if (typeof UI.syncSpecUI === 'function') UI.syncSpecUI();
     document.querySelectorAll('.mode-card').forEach(c => {
       if (c.dataset.mode === UI.selMode) c.classList.add('selected'); else c.classList.remove('selected');
     });

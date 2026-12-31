@@ -304,6 +304,18 @@
     state.budget = Math.min(99999, state.budget + entry.cost);
     state.totalSpent = Math.max(0, state.totalSpent - entry.cost);
     if (state.starsPlaced > 0) state.starsPlaced--;
+    // v1.24：撤销是对「放置」的整体回滚——星能、花费、放置计数都回到放置前，
+    // 规则层记账也必须一起回退。此前漏了「本局放置过的特殊星体」两项：
+    //   ① 5 秒内误放黑洞再撤销，星能全额退回，但 blackholesPlaced 仍为 1 → 任务「不放置黑洞」
+    //      在通关时被判失败；
+    //   ② 同理 specGiantPlaced 虚高 → 成就「放置 5 颗巨型星体」可被「放一颗、撤一颗」刷出来。
+    // 升级与专精互转都会把该星体的放置条目从历史里移除（见 upgradeBody / switchSpec），
+    // 所以撤到这里的天体仍保持放置时的档位与专精，判定只需看它自身。
+    if (entry.body.placedType === 'blackhole') {
+      if (state.blackholesPlaced > 0) state.blackholesPlaced--;
+    } else if (entry.body.spec === 'giant') {
+      if (state.specGiantPlaced > 0) state.specGiantPlaced--;
+    }
     // 反馈：蓝色冲击波 + 轻盈音效（与"被吸收"同源，语义为"收回"）
     SS.spawnShockwave(entry.body.x, entry.body.y, (entry.body.radius || 12) + 40,
                    'rgba(150,205,255,0.65)', 0.35);

@@ -282,7 +282,12 @@
     state.scoreWaveBonus += wb;
     // 减速额度返还（P0-1）：清空一波即可换回少量慢动作时间（封顶）。
     // 与计分解耦——额度只影响操作手感，不改变任何得分口径。
-    state.slowQuota = Math.min(SLOW_QUOTA_MAX, state.slowQuota + SLOW_REFUND_PER_WAVE);
+    // v1.24：「禁减速」本局没有额度（setupLevel 把它清零），返还也不得把它加回来——此前会
+    // 3 → 6 → … 悄悄填回上限，让禁用中的按钮在清波后挂上「低额度」琥珀类（0→3 已低于 25% 线），
+    // 界面显示与实际规则脱节。
+    if (!SS.hasModifier('noSlow')) {
+      state.slowQuota = Math.min(SLOW_QUOTA_MAX, state.slowQuota + SLOW_REFUND_PER_WAVE);
+    }
     // 道具补给（P2）：生存/无尽每清 5 波补 1 个（按 引力脉冲→斥力波→凝滞 轮转），
     // 闯关按关卡发放固定配额，不额外补给，保持"资源稀缺"的紧张感。
     if (!SS.isFixedWaveMode() && state.wave % 5 === 0) {

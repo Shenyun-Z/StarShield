@@ -5,6 +5,30 @@
 const predictorRenderer = (function () {
   let ctx, canvas;
 
+  // v1.24：两个预测调用点各自持有一份「零分配工作区」（predictor.createScratch）。
+  // 提示线每帧一次、拖放预览每次指针移动一次，两者可能在同一帧先后发生，故不能共用一份
+  // （否则后者会把前者还在用于绘制的路径/结果原地覆盖）。工作区只在 renderer 内部持有，
+  // 消费是「调用 → 立即绘制」的同步过程，不会跨帧保留返回值。
+  // predictor 缺少 createScratch 时返回 null，自动退回全新分配路径（兼容旧加载顺序/单测桩）。
+  let trajScratch = null;
+  let placeScratch = null;
+  function scratchFor(which) {
+    if (typeof predictor === 'undefined' || !predictor || typeof predictor.createScratch !== 'function') return null;
+    if (which === 'traj') return trajScratch || (trajScratch = predictor.createScratch());
+    return placeScratch || (placeScratch = predictor.createScratch());
+  }
+  // 拖放预览的「本体快照」池：每帧拖拽都要把 state.bodies 浅拷贝一份再追加假定放置的星体，
+  // 这份快照随即交给 simulateFuture（内部还会再克隆一次），没有复用以外的作用。
+  const placeSnapPool = [];
+  const placeInjectedPool = [];
+  function pooledClone(pool, i, src) {
+    let c = pool[i];
+    if (!c) c = pool[i] = {};
+    for (const k in c) { if (!Object.prototype.hasOwnProperty.call(src, k)) delete c[k]; }
+    for (const k in src) c[k] = src[k];
+    return c;
+  }
+
   function attach(c) { canvas = c; ctx = c.getContext('2d'); }
   // 未被 attach（或 canvas 缺失）时静默降级，避免绘制阶段抛异常打断主循环
   function ready() {
@@ -133,18 +157,19 @@ const predictorRenderer = (function () {
     const wantWarn = !!state.showWarnings;
     if (!wantHint && !wantWarn) return;        // 两者都关闭 → 完全不积分
 
-    // 一次前向模拟，复用给所有运动天体
+    // 一次前向模拟，复用给所有运动天体（v1.24：经工作区池化，每帧不再新建轨迹点/克隆）
+    const scratch = scratchFor('traj');
     const sim = predictor.simulateFuture(state.bodies, {
       duration: physics.PREDICT_DUR,   // 统一取物理常量（3 段 × 2s = 6s），避免与常量分叉
       dt: physics.PREDICT_DT,
       sampleEvery: 2,
-    });
+    }, scratch);
     for (let i = 0; i < state.bodies.length; i++) {
       const b = state.bodies[i];
       if (b.immovable) continue;
       if (b.type === 'planet') continue;
       if (b.x == null) continue;
-      const risk = predictor.evaluateRisk(sim, i, planet);
+      const risk = predictor.evaluateRisk(sim, i, planet, scratch);
       if (wantHint) drawPredictionLine(risk.path, risk, true, sim.sampleDt);
       // 预警只针对来袭威胁：玩家自己放置的星体即便撞上母星也不扣血（M6），场景天体也不预警
       if (wantWarn && risk.hitMother && physics.isThreat(b)) {
@@ -167,15 +192,18 @@ const predictorRenderer = (function () {
     if (!placingStars || placingStars.length === 0) return false;
     const planet = state.bodies[0];
     if (!planet) return false;
-    // 浅克隆 state.bodies（保留母星/黑洞/玩家星体的真实位置）
-    const snapshot = state.bodies.map(b => Object.assign({}, b));
-    // 把 placingStars 作为"假定放置"追加到末尾
+    // 浅克隆 state.bodies（保留母星/黑洞/玩家星体的真实位置）——v1.24：走快照池，不再每帧新建
+    const snapshot = [];
+    for (let i = 0; i < state.bodies.length; i++) {
+      snapshot.push(pooledClone(placeSnapPool, i, state.bodies[i]));
+    }
+    // 把 placingStars 作为"假定放置"追加到末尾（假定星体同样取自池）
     const injected = [];
     for (let k = 0; k < placingStars.length; k++) {
       const ps = placingStars[k];
       if (ps.forbidden) continue;                 // 禁区的不预测
       const isBH = ps.type === 'blackhole';
-      const b = {
+      const src = {
         type: isBH ? 'blackhole' : 'star',
         mass: ps.mass || 300, radius: ps.radius || 14,
         x: ps.x, y: ps.y,
@@ -191,20 +219,22 @@ const predictorRenderer = (function () {
               synergyMul: 1, synergyBonus: 0, synergyNeighbors: 0,
             }),
       };
+      const b = pooledClone(placeInjectedPool, injected.length, src);
       snapshot.push(b);
       injected.push({ index: snapshot.length - 1, body: b });
     }
     if (injected.length === 0) return false;
-    // 一次前向模拟
+    // 一次前向模拟（v1.24：工作区池化）
+    const scratch = scratchFor('place');
     const sim = predictor.simulateFuture(snapshot, {
       duration: physics.PREDICT_DUR,
       dt: physics.PREDICT_DT,
       sampleEvery: 2,
-    });
+    }, scratch);
     // 对每个注入的天体画预测线
     for (const item of injected) {
       // 索引已稳定，simulateFuture 内部克隆 snapshot 时保持顺序
-      const risk = predictor.evaluateRisk(sim, item.index, planet);
+      const risk = predictor.evaluateRisk(sim, item.index, planet, scratch);
       // placing 的预测线：稳态（不闪烁），颜色与渲染规范一致
       drawPredictionLine(risk.path, risk, true, sim.sampleDt);
     }
